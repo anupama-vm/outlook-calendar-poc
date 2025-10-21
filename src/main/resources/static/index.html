@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Outlook Calendar POC</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        .button {
+            background-color: #0078d4;
+            color: white;
+            padding: 10px 20px;
+            text-decoration: none;
+            border-radius: 5px;
+            display: inline-block;
+            margin: 10px 0;
+        }
+        .button:hover { background-color: #106ebe; }
+        .section {
+            margin: 30px 0;
+            padding: 20px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .form-group { margin: 15px 0; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; }
+        input, textarea { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box; }
+        button { background-color: #0078d4; color: white; padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer; }
+        button:hover { background-color: #106ebe; }
+        #result, #log { margin-top: 20px; padding: 10px; background-color: #f5f5f5; border-radius: 5px; white-space: pre-wrap; }
+        #userInfo { font-size: 0.9em; color: #555; margin-top: 10px; }
+    </style>
+</head>
+<body>
+<h1>🗓️ Outlook Calendar POC</h1>
+<p>This demo connects to your Outlook calendar using Microsoft Graph API.</p>
+
+<!-- Authentication Section -->
+<div id="authSection" class="section">
+    <h2>Step 1: Login / Logout</h2>
+    <p id="loginStatus">Checking login status...</p>
+    <a id="loginLink" href="/oauth2/authorization/microsoft" class="button">🔑 Login with Microsoft</a>
+    <button id="logoutBtn" style="display:none;">🚪 Logout</button>
+    <div id="userInfo"></div>
+</div>
+
+<!-- Calendar Actions -->
+<div id="calendarSection" class="section" style="display:none;">
+    <h2>Step 2: Create Calendar Event</h2>
+    <form id="createEventForm">
+        <div class="form-group">
+            <label for="subject">Event Subject:</label>
+            <input type="text" id="subject" name="subject" placeholder="Team Meeting" required />
+        </div>
+        <div class="form-group">
+            <label for="startTime">Start Time:</label>
+            <input type="datetime-local" id="startTime" name="startTime" required />
+        </div>
+        <div class="form-group">
+            <label for="endTime">End Time:</label>
+            <input type="datetime-local" id="endTime" name="endTime" required />
+        </div>
+        <div class="form-group">
+            <label for="description">Description:</label>
+            <textarea id="description" name="description" placeholder="Meeting agenda..."></textarea>
+        </div>
+        <button type="submit">📅 Create Event</button>
+    </form>
+
+    <h2>Step 3: Delete Event</h2>
+    <form id="deleteEventForm">
+        <div class="form-group">
+            <label for="eventId">Event ID:</label>
+            <input type="text" id="eventId" name="eventId" placeholder="Enter event ID" required />
+        </div>
+        <button type="submit">🗑️ Delete Event</button>
+    </form>
+</div>
+
+<!-- Logs -->
+<div id="result"></div>
+<div id="log"></div>
+
+<script>
+    const loginStatus = document.getElementById("loginStatus");
+    const userInfo = document.getElementById("userInfo");
+    const calendarSection = document.getElementById("calendarSection");
+    const logoutBtn = document.getElementById("logoutBtn");
+    const logEl = document.getElementById("log");
+
+    function showResult(data) {
+        document.getElementById("result").textContent = JSON.stringify(data, null, 2);
+    }
+
+    function logStep(msg) {
+        console.log(msg);
+        logEl.textContent += msg + "\n";
+    }
+
+    function formatDateTime(localDateTime) {
+        return new Date(localDateTime).toISOString();
+    }
+
+    function parseJwt(token) {
+        try {
+            const base64Url = token.split(".")[1];
+            const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+            const jsonPayload = decodeURIComponent(
+                atob(base64).split("").map(c =>
+                    "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2)
+                ).join("")
+            );
+            return JSON.parse(jsonPayload);
+        } catch (e) {
+            return {};
+        }
+    }
+
+    // 🔧 Check login and fetch token
+    async function checkLogin() {
+        logStep("🔍 Checking login...");
+        try {
+            const res = await fetch("/api/calendar/get-token", { credentials: "include" });
+
+            if (res.status === 401) {
+                logStep("❌ Not logged in. Redirecting to Microsoft login...");
+                loginStatus.textContent = "🔒 Not logged in. Redirecting...";
+                window.location.href = "/oauth2/authorization/microsoft";
+                return;
+            }
+
+            if (res.ok) {
+                const token = await res.text();
+                logStep("✅ Logged in. Token received.");
+                loginStatus.textContent = "✅ You are logged in.";
+                logoutBtn.style.display = "inline-block";
+                calendarSection.style.display = "block";
+                const decoded = parseJwt(token);
+                userInfo.innerHTML = `<b>User:</b> ${decoded.name || decoded.preferred_username}`;
+            } else {
+                const err = await res.text();
+                throw new Error("Unexpected error: " + err);
+            }
+
+        } catch (err) {
+            logStep("❌ Login check failed: " + err.message);
+            console.error(err);
+            loginStatus.textContent = "🔒 You are not logged in. Please sign in below.";
+            calendarSection.style.display = "none";
+            logoutBtn.style.display = "none";
+        }
+    }
+
+    // Logout
+    logoutBtn.addEventListener("click", () => {
+        logStep("🚪 Logging out...");
+        window.location.href = "/logout";
+    });
+
+    // Create Event
+    document.getElementById("createEventForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const formData = new FormData(e.target);
+        const eventData = {
+            subject: formData.get("subject"),
+            startTime: formatDateTime(formData.get("startTime")),
+            endTime: formatDateTime(formData.get("endTime")),
+            description: formData.get("description"),
+        };
+        try {
+            logStep("🟢 Creating event: " + JSON.stringify(eventData));
+            const res = await fetch("/api/calendar/create", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(eventData),
+            });
+            const result = await res.json();
+            showResult(result);
+            document.getElementById("eventId").value = result.id || "";
+            logStep("✅ Event created: " + (result.id || "No ID returned"));
+        } catch (err) {
+            showResult({ error: err.message });
+            logStep("❌ Error creating event: " + err.message);
+        }
+    });
+
+    // Delete Event
+    document.getElementById("deleteEventForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const eventId = new FormData(e.target).get("eventId");
+        try {
+            logStep("🔴 Deleting event: " + eventId);
+            const res = await fetch(`/api/calendar/${eventId}`, { method: "DELETE" });
+            const msg = await res.text();
+            showResult({ message: msg });
+            logStep("✅ Event deleted successfully");
+        } catch (err) {
+            showResult({ error: err.message });
+            logStep("❌ Error deleting event: " + err.message);
+        }
+    });
+
+    // Default date setup
+    const now = new Date();
+    const start = new Date(now.getTime() + 60 * 60 * 1000);
+    const end = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+    document.getElementById("startTime").value = start.toISOString().slice(0, 16);
+    document.getElementById("endTime").value = end.toISOString().slice(0, 16);
+
+    // Initial login check
+    checkLogin();
+</script>
+</body>
+</html>
